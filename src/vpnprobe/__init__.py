@@ -1,7 +1,13 @@
 """Unprivileged VPN and MTProto probing library."""
 
 from vpnprobe.config import ProbeConfig, Settings
-from vpnprobe.identity import Identity, TelegramProxy, identify, is_telegram_proxy
+from vpnprobe.identity import (
+    Identity,
+    TelegramProxy,
+    identify,
+    is_telegram_proxy,
+    is_telegram_web_proxy,
+)
 from vpnprobe.models import Outcome
 from vpnprobe.ping import PingOptions, ping
 from vpnprobe.subscription import SubscriptionResult, fetch_subscription, verify_subscription
@@ -14,7 +20,7 @@ from vpnprobe.verification import (
     verify_key,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "GeoData",
@@ -31,6 +37,7 @@ __all__ = [
     "fetch_subscription",
     "identify",
     "is_telegram_proxy",
+    "is_telegram_web_proxy",
     "measure_speed",
     "ping",
     "ping_telegram_proxy",

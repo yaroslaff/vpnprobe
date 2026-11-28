@@ -3,8 +3,9 @@
 Repository: [https://github.com/yaroslaff/vpnprobe](https://github.com/yaroslaff/vpnprobe)
 
 `vpnprobe` is an unprivileged Python 3.13 library for checking direct SS,
-VLESS, and Hysteria2 VPN URLs, MTProto proxy URLs, and subscriptions. Its
-`vpnprobe ping` CLI performs quick direct-VPN and MTProto checks.
+VLESS, and Hysteria2 VPN URLs, MTProto proxy URLs, Telegram WEB proxy URLs,
+and subscriptions. Its `vpnprobe ping` CLI performs quick direct-VPN, MTProto,
+and WEB proxy checks.
 
 It has no database integration and no SQLite, SQLAlchemy, Alembic, or Telegram
 Bot API dependency. Library callers provide all settings explicitly.
@@ -43,6 +44,7 @@ dependency is available.
 ```bash
 vpnprobe ping 'vless://...'
 vpnprobe ping 'tg://proxy?...' --dc ALL
+vpnprobe ping 'tg://webproxy?server=...&secret=...'
 vpnprobe subscription 'https://example.com/subscription'
 # Short alias:
 vpnprobe sub 'https://example.com/subscription'
@@ -55,6 +57,15 @@ whose URL carries no server host and port; a nested `http://` or `https://`
 entry is rejected, and so is a list with no usable entry. It does
 not test the returned VPN URLs. The equivalent library function is the async
 `fetch_subscription(url, settings)`, which returns the URLs without printing.
+
+Telegram WEB proxies (`tg://webproxy` or `https://t.me/webproxy` links) have
+no MTProto TCP port; traffic goes through an HTTPS/WebSocket carrier session to
+a relay. TDLib cannot run that carrier itself, so `vpnprobe ping` checks these
+links in-process with the
+[mtproxy-bridge](https://github.com/UserN0tAdmin/mtproxy-bridge) library: for
+each selected DC (`--dc`, default `ALL`) it opens a carrier session and requires
+a `resPQ` answer to `req_pq_multi`. It needs neither TDLib nor any external
+executable. Relays behind an anti-bot JavaScript challenge are not supported.
 
 `verify_key(url, settings, logger)` checks one direct VPN URL through a
 disposable tunnel: connectivity, GeoIP, and latency. It does not measure speed.
@@ -85,7 +96,10 @@ status.
 `vpnprobe ping` returns `0` only when a request really succeeded through the
 tunnel: the probe opens a disposable loopback SOCKS5 tunnel for the URL
 (`xray-knife` for SS/VLESS/VMess/Trojan, the native client for Hysteria2) and
-requires HTTP 204 from the connectivity endpoint. A failed check returns `1`,
-and a bad URL or unusable dependency returns `2`. The exit codes of
+requires HTTP 204 from the connectivity endpoint. A check that ran and failed,
+such as an unreachable server or a wrong key, returns `1`. A URL that cannot be
+probed at all (unsupported scheme, missing host, port, or secret, malformed
+syntax), an invalid option, or an unusable dependency returns `2` before any
+probe starts. The exit codes of
 `xray-knife` and `hysteria` are not trusted, because both exit `0` even when
 their own checks fail.

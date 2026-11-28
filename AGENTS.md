@@ -3,8 +3,8 @@
 ## Scope and architecture
 
 - Build `vpnprobe`, an unprivileged Python 3.13 library for checking SS, VLESS,
-  Hysteria2, MTProto proxy, and VPN subscription URLs, plus a `ping` CLI for
-  direct VPN and MTProto proxy URLs and a `subscription`/`sub` CLI for
+  Hysteria2, MTProto proxy, Telegram WEB proxy, and VPN subscription URLs, plus
+  a `ping` CLI for direct VPN, MTProto proxy, and WEB proxy URLs and a `subscription`/`sub` CLI for
   downloading, decoding, and printing subscription entries without probing them.
 - Keep `vpnprobe` independent of vpnshare persistence and product logic. Do not add SQLite, SQLAlchemy, Alembic, Telegram Bot API, user, distribution, or scheduling dependencies.
 - Expose one typed asyncio-native Python API and make the CLI a thin adapter over that API.

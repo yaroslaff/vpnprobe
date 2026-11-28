@@ -17,7 +17,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 import psutil
 
 from vpnprobe.config import ProbeConfig
-from vpnprobe.errors import ProbeError
+from vpnprobe.errors import ConfigurationError, ProbeError
 from vpnprobe.identity import server_endpoint
 from vpnprobe.processes import stop_process_group
 
@@ -192,6 +192,14 @@ def _hysteria_config(config_url: str, port: int) -> dict[str, object]:
             "salamander": {"password": obfs_password},
         }
     return config
+
+
+def validate_hysteria_url(config_url: str) -> None:
+    """Reject a Hysteria2 URL that the native client configuration cannot express."""
+    try:
+        _hysteria_config(config_url, 0)
+    except TunnelError as exc:
+        raise ConfigurationError(str(exc)) from None
 
 
 def _write_hysteria_config(config_url: str, port: int) -> Path:

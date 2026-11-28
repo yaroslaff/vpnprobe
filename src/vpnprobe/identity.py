@@ -28,7 +28,10 @@ class TelegramProxy:
 
 
 def _telegram_proxy_shape(value: str) -> bool:
-    parsed = urlsplit(value.strip())
+    try:
+        parsed = urlsplit(value.strip())
+    except ValueError:
+        return False
     if parsed.scheme.lower() == "tg":
         return parsed.netloc.lower() == "proxy" and parsed.path in {"", "/"}
     return (
@@ -100,6 +103,22 @@ def telegram_proxy(value: str) -> TelegramProxy:
 
 def is_telegram_proxy(value: str) -> bool:
     return _telegram_proxy_shape(value)
+
+
+def is_telegram_web_proxy(value: str) -> bool:
+    """Return whether the value is shaped like a Telegram WEB proxy link."""
+    try:
+        parsed = urlsplit(value.strip())
+    except ValueError:
+        return False
+    if parsed.scheme.lower() == "tg":
+        return parsed.netloc.lower() == "webproxy" and parsed.path in {"", "/"}
+    return (
+        parsed.scheme.lower() == "https"
+        and parsed.hostname is not None
+        and parsed.hostname.lower() == "t.me"
+        and parsed.path.rstrip("/").lower() == "/webproxy"
+    )
 
 
 def server_endpoint(value: str) -> tuple[str, int]:

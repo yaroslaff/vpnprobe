@@ -107,3 +107,44 @@ def test_cli_prints_subscription_entries(
     assert capsys.readouterr().out == (
         "vless://id@example.com:443\nss://encoded@example.net:8443\n"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("foo://x", "Unsupported URL scheme: foo"),
+        ("example.com", "Unsupported URL scheme: <missing>"),
+        ("vless://id@:443", "server host and port"),
+        ("vless://id@[::1:443", "Invalid URL"),
+        ("ss://not-base64!", "legacy SS"),
+        ("hysteria2://example.com:443", "authentication password"),
+        ("trojan://", "authority"),
+        ("tg://proxy?server=x&port=443", "server, port, and secret"),
+    ],
+)
+async def test_ping_rejects_bad_urls(
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    message: str,
+) -> None:
+    async def unexpected(*_args: object, **_kwargs: object) -> int:
+        raise AssertionError("probe must not start")
+
+    monkeypatch.setattr(ping_module, "run_vpn_ping", unexpected)
+    monkeypatch.setattr(ping_module, "run_proxy_ping", unexpected)
+    with pytest.raises(ConfigurationError, match=message):
+        await ping(url)
+
+
+@pytest.mark.asyncio
+async def test_ping_passes_xray_only_schemes(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def direct(
+        _url: str, _settings: object, _timeout: float | None, *, speedtest: bool
+    ) -> int:
+        return 0
+
+    monkeypatch.setattr(ping_module, "run_vpn_ping", direct)
+    assert await ping("vmess://eyJhZGQiOiJ4In0=") == 0
+    assert await ping("trojan://pass@example.com:443") == 0
+    assert await ping("hysteria2://pass@example.com:443") == 0
