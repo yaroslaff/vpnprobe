@@ -8,6 +8,8 @@ import ipaddress
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
+from mtproxy_bridge import parse_web_link
+
 from vpnprobe.errors import ConfigurationError
 
 
@@ -23,6 +25,13 @@ class Identity:
 class TelegramProxy:
     server: str
     port: int
+    secret: str
+    canonical_url: str
+
+
+@dataclass(frozen=True, slots=True)
+class TelegramWebProxy:
+    server: str
     secret: str
     canonical_url: str
 
@@ -121,6 +130,32 @@ def is_telegram_web_proxy(value: str) -> bool:
     )
 
 
+def telegram_web_proxy(value: str) -> TelegramWebProxy:
+    """Parse and canonicalize a Telegram WEB proxy link."""
+    if not is_telegram_web_proxy(value):
+        raise ConfigurationError("A Telegram WEB proxy link is required")
+    parsed = urlsplit(value.strip())
+    pairs = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=False)
+    if any(name not in {"server", "port", "secret"} for name, _item in pairs):
+        raise ConfigurationError("Telegram WEB proxy link contains unsupported parameters")
+    names = [name for name, _item in pairs]
+    for name in set(names):
+        if names.count(name) > 1:
+            raise ConfigurationError(f"Telegram WEB proxy parameter {name} is repeated")
+    try:
+        link = parse_web_link(value)
+    except ValueError as exc:
+        raise ConfigurationError(str(exc)) from None
+    # A relay under a path uses a canonical base64url secret, validated by
+    # parse_web_link; a root relay's secret is normalized to lowercase hex.
+    secret = dict(pairs)["secret"].strip() if link.path else link.secret.hex()
+    canonical = "https://t.me/webproxy?" + urlencode(
+        (("server", link.address), ("secret", secret)),
+        safe="/",
+    )
+    return TelegramWebProxy(link.address, secret, canonical)
+
+
 def server_endpoint(value: str) -> tuple[str, int]:
     """Return the configured direct VPN server host and port."""
     parsed = urlsplit(value.strip())
@@ -149,6 +184,8 @@ def canonicalize_url(value: str) -> str:
     original = value.strip()
     if is_telegram_proxy(original):
         return telegram_proxy(original).canonical_url
+    if is_telegram_web_proxy(original):
+        return telegram_web_proxy(original).canonical_url
     parsed = urlsplit(original)
     scheme = parsed.scheme.lower()
     if scheme not in {"ss", "vless", "hysteria2", "http", "https"}:

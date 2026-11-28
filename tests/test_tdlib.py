@@ -10,10 +10,8 @@ import pytest
 
 from vpnprobe.errors import ConfigurationError
 from vpnprobe.events import NullEventSink
-from vpnprobe.models import Outcome
+from vpnprobe.models import Outcome, ProxyDcTest, ProxyTestResult
 from vpnprobe.tdlib import (
-    ProxyDcTest,
-    ProxyTestResult,
     TdJson,
     TdlibError,
     check_tdjson_library,

@@ -15,3 +15,7 @@ class SubscriptionError(ProbeError):
 
 class SetupError(ProbeError):
     """An external runtime dependency cannot be installed."""
+
+
+class ProxyCheckError(Exception):
+    """A Telegram proxy check ran and no selected DC answered."""

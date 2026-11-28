@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 
 from vpnprobe.errors import ConfigurationError
+from vpnprobe.models import ProxyDcTest, ProxyTestResult
 from vpnprobe.proxy_ping_cli import run_proxy_ping
 from vpnprobe.proxy_ping_worker import main, ping_once
-from vpnprobe.tdlib import ProxyDcTest, ProxyTestResult
 
 PROXY_URL = "tg://proxy?server=proxy.example&port=443&secret=00112233445566778899aabbccddeeff"
 

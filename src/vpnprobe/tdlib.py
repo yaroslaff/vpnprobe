@@ -12,46 +12,19 @@ import tempfile
 import threading
 import time
 import uuid
-from dataclasses import dataclass
 from typing import Any
 
 from vpnprobe.config import ProbeConfig, telegram_proxy_dc_ids
-from vpnprobe.errors import ConfigurationError
+from vpnprobe.errors import ConfigurationError, ProxyCheckError
 from vpnprobe.events import EventSink
-from vpnprobe.identity import identify, telegram_proxy
-from vpnprobe.models import Outcome
+from vpnprobe.identity import identify, is_telegram_web_proxy, telegram_proxy
+from vpnprobe.models import Outcome, ProxyDcTest, ProxyTestResult
 from vpnprobe.verification import VerificationResult
+from vpnprobe.webproxy import ping_telegram_web_proxy
 
 
-class TdlibError(Exception):
+class TdlibError(ProxyCheckError):
     pass
-
-
-@dataclass(frozen=True, slots=True)
-class ProxyDcTest:
-    dc_id: int
-    seconds: float | None
-    error: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class ProxyTestResult:
-    tests: tuple[ProxyDcTest, ...]
-
-    @property
-    def successful_dc_ids(self) -> tuple[int, ...]:
-        return tuple(test.dc_id for test in self.tests if test.seconds is not None)
-
-    @property
-    def failed_dc_ids(self) -> tuple[int, ...]:
-        return tuple(test.dc_id for test in self.tests if test.seconds is None)
-
-    @property
-    def fastest_seconds(self) -> float:
-        successful = [test.seconds for test in self.tests if test.seconds is not None]
-        if not successful:
-            raise TdlibError("TDLib testProxy returned no successful DC")
-        return min(successful)
 
 
 def find_tdjson_library(configured: str = "") -> str:
@@ -303,14 +276,16 @@ async def verify_telegram_proxy(
     logger: EventSink,
 ) -> VerificationResult:
     identity = identify(proxy_url)
-    logger.event("VERIFICATION_START", f"key_id={identity.short_id} type=mtproto")
+    web = is_telegram_web_proxy(proxy_url)
+    kind = "webproxy" if web else "mtproto"
+    logger.event("VERIFICATION_START", f"key_id={identity.short_id} type={kind}")
     try:
         test_result = await ping_telegram_proxy(
             proxy_url,
             settings,
             settings.telegram_proxy_check_timeout,
         )
-    except (ConfigurationError, TdlibError, OSError) as exc:
+    except (ConfigurationError, ProxyCheckError, OSError) as exc:
         logger.event("ERROR_VERIFICATION", f"key_id={identity.short_id} detail={exc}")
         return VerificationResult(Outcome.FAILED, str(exc), identity)
     latency_ms = round(test_result.fastest_seconds * 1000, 1)
@@ -318,12 +293,12 @@ async def verify_telegram_proxy(
     failed_dcs = ",".join(map(str, test_result.failed_dc_ids)) or "-"
     logger.event(
         "VERIFICATION_OK",
-        f"key_id={identity.short_id} type=mtproto latency_ms={latency_ms:.1f} "
+        f"key_id={identity.short_id} type={kind} latency_ms={latency_ms:.1f} "
         f"dc_ok={successful_dcs} dc_failed={failed_dcs}",
     )
     return VerificationResult(
         Outcome.SUCCESS,
-        f"MTProto proxy verification succeeded for DC {successful_dcs}",
+        f"{'WEB' if web else 'MTProto'} proxy verification succeeded for DC {successful_dcs}",
         identity,
         latency_ms=latency_ms,
     )
@@ -334,6 +309,9 @@ async def ping_telegram_proxy(
     settings: ProbeConfig,
     timeout_seconds: float,
 ) -> ProxyTestResult:
+    """Check an MTProto proxy with TDLib or a WEB proxy with mtproxy-bridge."""
+    if is_telegram_web_proxy(proxy_url):
+        return await ping_telegram_web_proxy(proxy_url, timeout_seconds, settings.telegram_proxy_dc)
     proxy = telegram_proxy(proxy_url)
     stop_requested = threading.Event()
     work = asyncio.create_task(

@@ -67,6 +67,13 @@ each selected DC (`--dc`, default `ALL`) it opens a carrier session and requires
 a `resPQ` answer to `req_pq_multi`. It needs neither TDLib nor any external
 executable. Relays behind an anti-bot JavaScript challenge are not supported.
 
+The library functions `ping_telegram_proxy(url, settings, timeout)` and
+`verify_telegram_proxy(url, settings, logger)` accept both MTProto and WEB
+proxy links and pick the check by link shape. `ping_telegram_proxy` returns a
+`ProxyTestResult` and raises `ProxyCheckError` when no selected DC answers.
+`identify()` canonicalizes both WEB link forms to
+`https://t.me/webproxy?server=...&secret=...`, so they share one key ID.
+
 `verify_key(url, settings, logger)` checks one direct VPN URL through a
 disposable tunnel: connectivity, GeoIP, and latency. It does not measure speed.
 `measure_speed(url, settings, logger)` is a separate, optional step that opens
