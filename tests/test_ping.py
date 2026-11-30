@@ -5,7 +5,7 @@ from importlib import import_module
 
 import pytest
 
-from vpnprobe import cli
+from vpnprobe import __version__, cli
 from vpnprobe.errors import ConfigurationError
 from vpnprobe.ping import PingOptions, ping
 
@@ -61,6 +61,12 @@ def test_cli_success(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit) as result:
         cli.main()
     assert result.value.code == 0
+
+
+def test_cli_help_shows_version(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["-h"])
+    assert f"vpnprobe {__version__}" in capsys.readouterr().out
 
 
 def test_cli_concise_error(

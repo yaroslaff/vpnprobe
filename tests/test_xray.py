@@ -151,6 +151,11 @@ def test_hysteria_config_validation() -> None:
     assert config["server"] == "[2001:db8::1]:443"
     assert config["auth"] == "p:a"
     assert config["tls"] == {"insecure": True, "pinSHA256": "abc"}
+    gecko = _hysteria_config(
+        "hysteria2://password@example.com:443?obfs=gecko&obfs-password=secret",
+        23456,
+    )
+    assert gecko["obfs"] == {"type": "gecko", "gecko": {"password": "secret"}}
 
     invalid = (
         "vless://id@example.com:443",
@@ -158,6 +163,7 @@ def test_hysteria_config_validation() -> None:
         "hysteria2://password@example.com",
         "hysteria2://password@example.com:443?obfs-password=secret",
         "hysteria2://password@example.com:443?obfs=salamander",
+        "hysteria2://password@example.com:443?obfs=gecko",
         "hysteria2://password@example.com:443?obfs=unknown",
         "hysteria2://password@example.com:443?sni=a&sni=b",
     )

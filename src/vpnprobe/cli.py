@@ -16,7 +16,7 @@ from vpnprobe.subscription import fetch_subscription
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="vpnprobe")
+    parser = argparse.ArgumentParser(prog="vpnprobe", description=f"vpnprobe {__version__}")
     parser.add_argument("--version", action="version", version=f"vpnprobe {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     ping_parser = commands.add_parser("ping", help="test one VPN or MTProto proxy URL")

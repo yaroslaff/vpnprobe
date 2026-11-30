@@ -165,11 +165,11 @@ def _hysteria_config(config_url: str, port: int) -> dict[str, object]:
     obfs_type = values.get("obfs", "")
     obfs_password = values.get("obfs-password", "")
     if obfs_password and not obfs_type:
-        raise TunnelError("Hysteria2 obfs-password requires obfs=salamander")
-    if obfs_type and obfs_type != "salamander":
+        raise TunnelError("Hysteria2 obfs-password requires obfs=salamander or obfs=gecko")
+    if obfs_type and obfs_type not in {"salamander", "gecko"}:
         raise TunnelError(f"Unsupported Hysteria2 obfuscation type: {obfs_type}")
-    if obfs_type == "salamander" and not obfs_password:
-        raise TunnelError("Hysteria2 obfs=salamander requires obfs-password")
+    if obfs_type and not obfs_password:
+        raise TunnelError(f"Hysteria2 obfs={obfs_type} requires obfs-password")
 
     host = f"[{hostname}]" if ":" in hostname else hostname
     tls: dict[str, object] = {}
@@ -188,8 +188,8 @@ def _hysteria_config(config_url: str, port: int) -> dict[str, object]:
         config["tls"] = tls
     if obfs_type:
         config["obfs"] = {
-            "type": "salamander",
-            "salamander": {"password": obfs_password},
+            "type": obfs_type,
+            obfs_type: {"password": obfs_password},
         }
     return config
 
