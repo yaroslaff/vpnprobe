@@ -24,7 +24,9 @@ async def test_ping_dispatches_direct(monkeypatch: pytest.MonkeyPatch) -> None:
         timeout_seconds: float | None,
         *,
         speedtest: bool,
+        via: str | None,
     ) -> int:
+        assert via is None
         calls.append((url, timeout_seconds, speedtest))
         return 7
 
@@ -146,7 +148,12 @@ async def test_ping_rejects_bad_urls(
 @pytest.mark.asyncio
 async def test_ping_passes_xray_only_schemes(monkeypatch: pytest.MonkeyPatch) -> None:
     async def direct(
-        _url: str, _settings: object, _timeout: float | None, *, speedtest: bool
+        _url: str,
+        _settings: object,
+        _timeout: float | None,
+        *,
+        speedtest: bool,
+        via: str | None,
     ) -> int:
         return 0
 
@@ -154,3 +161,36 @@ async def test_ping_passes_xray_only_schemes(monkeypatch: pytest.MonkeyPatch) ->
     assert await ping("vmess://eyJhZGQiOiJ4In0=") == 0
     assert await ping("trojan://pass@example.com:443") == 0
     assert await ping("hysteria2://pass@example.com:443") == 0
+
+
+@pytest.mark.asyncio
+async def test_ping_via(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[object] = []
+
+    async def run(url: str, _settings: object, _timeout: object, **options: object) -> int:
+        seen.append(options["via"])
+        return 0
+
+    monkeypatch.setattr(ping_module, "run_vpn_ping", run)
+    assert await ping(VLESS, PingOptions(via="socks5://127.0.0.1:40000")) == 0
+    assert seen == ["socks5://127.0.0.1:40000"]
+    with pytest.raises(ConfigurationError, match="--via must be"):
+        await ping(VLESS, PingOptions(via="http://127.0.0.1:8080"))
+    with pytest.raises(ConfigurationError, match="only for direct VPN URLs"):
+        await ping(PROXY, PingOptions(via="socks5://127.0.0.1:40000"))
+
+
+@pytest.mark.asyncio
+async def test_ping_missing_dependencies_are_local_problems(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("vpnprobe.vpn_ping_cli.find_executable", lambda _path: None)
+    with pytest.raises(ConfigurationError, match="xray-knife executable not found"):
+        await ping(VLESS)
+
+    def no_tdlib(_configured: str) -> str:
+        raise ConfigurationError("TDLib JSON library was not found")
+
+    monkeypatch.setattr(ping_module, "find_tdjson_library", no_tdlib)
+    with pytest.raises(ConfigurationError, match="TDLib"):
+        await ping(PROXY)

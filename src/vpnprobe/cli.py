@@ -11,16 +11,13 @@ from vpnprobe import __version__
 from vpnprobe.config import Settings
 from vpnprobe.diagnostics import check_dependencies, print_dependency_check
 from vpnprobe.errors import NodeSelectionError, ProbeError
-from vpnprobe.genconf import (
-    DEFAULT_LISTEN,
-    DEFAULT_SOCKS_PORT,
-    FORMATS,
-    GenconfOptions,
-    genconf,
-)
+from vpnprobe.genconf import FORMATS, GenconfOptions, genconf
 from vpnprobe.installer import run_setup
 from vpnprobe.ping import PingOptions, ping
 from vpnprobe.subscription import fetch_subscription
+from vpnprobe.xray_config import DEFAULT_LISTEN, DEFAULT_SOCKS_PORT
+
+VIA_HELP = "reach the VPN server through this SOCKS5 proxy (socks5://host:port); needs xray"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,8 +29,10 @@ def build_parser() -> argparse.ArgumentParser:
     ping_parser.add_argument("--timeout", type=float, metavar="SECONDS")
     ping_parser.add_argument("-s", "--speedtest", action="store_true")
     ping_parser.add_argument("--dc", metavar="1|2|3|4|5|ALL")
+    ping_parser.add_argument("--via", metavar="SOCKS5_URL", help=VIA_HELP)
     ping_parser.add_argument("--xray-knife", default="xray-knife", metavar="PATH")
     ping_parser.add_argument("--hysteria", default="hysteria", metavar="PATH")
+    ping_parser.add_argument("--xray", default="xray", metavar="PATH")
     ping_parser.add_argument("--tdjson-library", default="", metavar="PATH")
     subscription_parser = commands.add_parser(
         "subscription",
@@ -63,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="use the live subscription node at the current hour modulo their count",
     )
     genconf_parser.add_argument("--timeout", type=float, metavar="SECONDS")
+    genconf_parser.add_argument("--via", metavar="SOCKS5_URL", help=VIA_HELP)
     genconf_parser.add_argument(
         "-p", "--port", type=int, default=DEFAULT_SOCKS_PORT, help="SOCKS5 port (default 1080)"
     )
@@ -74,9 +74,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     genconf_parser.add_argument("--xray-knife", default="xray-knife", metavar="PATH")
     genconf_parser.add_argument("--hysteria", default="hysteria", metavar="PATH")
+    genconf_parser.add_argument("--xray", default="xray", metavar="PATH")
     check_parser = commands.add_parser("check", help="check external runtime dependencies")
     check_parser.add_argument("--xray-knife", default="xray-knife", metavar="PATH")
     check_parser.add_argument("--hysteria", default="hysteria", metavar="PATH")
+    check_parser.add_argument("--xray", default="xray", metavar="PATH")
     check_parser.add_argument("--tdjson-library", default="", metavar="PATH")
     setup_parser = commands.add_parser(
         "setup", help="check and offer to install missing external runtime dependencies"
@@ -100,6 +102,7 @@ def main() -> None:
                 check_dependencies(
                     xray_knife_path=args.xray_knife,
                     hysteria_path=args.hysteria,
+                    xray_path=args.xray,
                     tdjson_library=args.tdjson_library,
                 )
             )
@@ -122,6 +125,8 @@ def main() -> None:
                     xray_knife_path=args.xray_knife,
                     hysteria_path=args.hysteria,
                     tdjson_library=args.tdjson_library,
+                    via=args.via,
+                    xray_path=args.xray,
                 ),
             )
         )
@@ -145,6 +150,8 @@ def _genconf(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         xray_knife_path=args.xray_knife,
         hysteria_path=args.hysteria,
+        via=args.via,
+        xray_path=args.xray,
     )
     report = _report if args.verbose else None
     try:

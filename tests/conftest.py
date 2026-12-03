@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from importlib import import_module
 
 import pytest
 
@@ -17,4 +18,13 @@ def settings() -> Settings:
         key_check_timeout=1.0,
         process_stop_timeout=0.01,
         subscription_check_timeout=1.0,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _tools_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let probe preconditions pass without xray-knife, hysteria, xray, or TDLib installed."""
+    monkeypatch.setattr("vpnprobe.vpn_ping_cli.find_executable", lambda path: f"/usr/bin/{path}")
+    monkeypatch.setattr(
+        import_module("vpnprobe.ping"), "find_tdjson_library", lambda configured: "libtdjson.so"
     )

@@ -13,6 +13,7 @@ from vpnprobe.tdlib import TdJson
 XRAY_KNIFE_INSTALL = (
     "Download the latest archive: https://github.com/lilendian0x00/xray-knife/releases/latest"
 )
+XRAY_INSTALL = "Download the latest archive: https://github.com/XTLS/Xray-core/releases/latest"
 TDLIB_INSTALL = "Install the Debian 13 package: sudo apt install libtdjson1.8.38"
 
 
@@ -88,6 +89,7 @@ def check_dependencies(
     *,
     xray_knife_path: str = "xray-knife",
     hysteria_path: str = "hysteria",
+    xray_path: str = "xray",
     tdjson_library: str = "",
 ) -> tuple[DependencyResult, ...]:
     """Inspect every external runtime dependency without network access."""
@@ -104,6 +106,7 @@ def check_dependencies(
             ("version",),
             _hysteria_install(),
         ),
+        _executable("xray", xray_path, ("version",), XRAY_INSTALL),
     ]
     try:
         library_name = TdJson(tdjson_library).library_name

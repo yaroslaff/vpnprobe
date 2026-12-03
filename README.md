@@ -24,15 +24,16 @@ This installs the latest commit of `master`; vpnprobe is not published on PyPI.
 Upgrade with `pipx reinstall --global vpnprobe`.
 
 `vpnprobe setup` checks every external runtime dependency and offers to install
-each missing one: the latest `xray-knife` and official `hysteria` releases,
-verified against their published SHA-256 checksums, and the Debian TDLib
+each missing one: the latest `xray-knife`, official `hysteria`, and Xray-core
+`xray` releases, verified against their published SHA-256 checksums, and the Debian TDLib
 package. As root it installs the executables into `/usr/local/bin` and TDLib
 with apt. As an ordinary user it installs the executables into `~/.local/bin`
 and prints the `sudo apt install` command for TDLib instead.
 
 - `--yes` answers every question automatically. Without a terminal, setup
   installs nothing unless `--yes` is given.
-- `--pin` installs the tested versions (xray-knife 10.1.1, Hysteria 2.12.1)
+- `--pin` installs the pinned versions (xray-knife 10.1.1, Hysteria 2.12.1,
+  Xray-core 26.11.9)
   instead of the latest releases, and offers to replace an installed tool of a
   different version.
 
@@ -45,6 +46,7 @@ dependency is available.
 vpnprobe ping 'vless://...'
 vpnprobe ping 'tg://proxy?...' --dc ALL
 vpnprobe ping 'tg://webproxy?server=...&secret=...'
+vpnprobe ping 'vless://...' --via socks5://127.0.0.1:40000
 vpnprobe subscription 'https://example.com/subscription'
 # Short alias:
 vpnprobe sub 'https://example.com/subscription'
@@ -84,12 +86,24 @@ configuration for one live node. Live nodes keep their subscription order and
 are numbered from `0`: `-i N` picks node `N`, `--hour` picks the current local
 hour modulo the number of live nodes (at 14:00 with 3 live nodes, node `2`),
 and without either a random live node is chosen. `--timeout` bounds each
-probe. The probe uses xray-knife or the native Hysteria client, so a live node
-is not a guarantee that the generated Xray configuration works with it.
+probe. Without `--via` the probe uses xray-knife or the native Hysteria client,
+so a live node is not a guarantee that the generated Xray configuration works
+with it.
 
-genconf exits `0` with the configuration, `1` when a subscription has no
-matching live node or `-i` is beyond the live nodes, and `2` for an input that
-cannot be converted or invalid options. The equivalent library function is the
+`--via socks5://[user:password@]host:port` (for `ping` and `genconf`) reaches
+the VPN server through an upstream SOCKS5 proxy, for example a Cloudflare WARP
+listener of wireproxy-awg for nodes that are unreachable from this address.
+The generated Xray configuration gets a `socks` outbound tagged `upstream`, and
+the VPN outbound dials through it with `streamSettings.sockopt.dialerProxy`.
+Probes with `--via` run Xray-core (`xray`) with that very configuration, so they
+test exactly what genconf prints, Hysteria2 obfuscation included. Hysteria2 is
+UDP, so the upstream proxy must support SOCKS5 UDP ASSOCIATE. `--via` is not
+available with `-f hysteria`, because the native client cannot use an upstream
+proxy, nor for MTProto and WEB proxies.
+
+genconf exits `0` with the configuration, `1` when the subscription has no
+matching live node or `-i` is beyond the live nodes, and `2` for a local
+problem (see [Exit codes](#exit-codes)). The equivalent library function is the
 async `genconf(url, GenconfOptions(...), report)`; `generate_xray_config` and
 `generate_hysteria_config` convert a single node URL.
 
@@ -119,7 +133,8 @@ highest speed.
 
 The process runs without root privileges. Runtime checks need outbound network
 access and, depending on the protocol, the `xray-knife` executable, the
-official `hysteria` client, and a loadable TDLib JSON library. Hysteria2 checks
+official `hysteria` client, a loadable TDLib JSON library, and for `--via`
+Xray-core. Hysteria2 checks
 use the native client with a disposable mode-0600 configuration and loopback
 SOCKS5 listener. Temporary tunnel and TDLib state is removed after each check.
 
@@ -130,18 +145,30 @@ instruction for the latest xray-knife, Hysteria, or packaged TDLib.
 
 ## Exit codes
 
+`ping` and `genconf` use one convention:
+
+| Code | Meaning |
+|------|---------|
+| `0` | Success: the probe passed traffic, or genconf printed the configuration. |
+| `1` | Our side works, but the VPN node or proxy does not: unreachable server, wrong key, no answering DC, no live subscription node. |
+| `2` | A problem on our side, reported before or instead of a verdict: an input that cannot be probed (unsupported scheme, missing host, port, or secret, malformed syntax), an invalid option, a subscription that cannot be downloaded or parsed, a missing or unusable dependency (xray-knife, hysteria, xray, TDLib), or a crashed or hung TDLib helper. |
+
+Errors with code `2` are printed to stderr as `ERROR_COMMAND <detail>`; node
+failures with code `1` as `ERR <detail>`. Required executables are checked
+before any probe starts, so a missing tool never makes a working node look
+dead.
+
 `vpnprobe ping` first prints the decoded configuration, exactly as
-`xray-knife parse` reports it, and then the probe verdict. Missing or
-unusable `xray-knife` only removes those details; it never changes the
+`xray-knife parse` reports it, and then the probe verdict. Unusable
+`xray-knife parse` output only removes those details; it never changes the
 status.
 
 `vpnprobe ping` returns `0` only when a request really succeeded through the
 tunnel: the probe opens a disposable loopback SOCKS5 tunnel for the URL
-(`xray-knife` for SS/VLESS/VMess/Trojan, the native client for Hysteria2) and
-requires HTTP 204 from the connectivity endpoint. A check that ran and failed,
-such as an unreachable server or a wrong key, returns `1`. A URL that cannot be
-probed at all (unsupported scheme, missing host, port, or secret, malformed
-syntax), an invalid option, or an unusable dependency returns `2` before any
-probe starts. The exit codes of
-`xray-knife` and `hysteria` are not trusted, because both exit `0` even when
-their own checks fail.
+(`xray-knife` for SS/VLESS/VMess/Trojan, the native client for Hysteria2, or
+`xray` with `--via`) and requires HTTP 204 from the connectivity endpoint. The
+exit codes of `xray-knife` and `hysteria` are not trusted, because both exit
+`0` even when their own checks fail.
+
+`vpnprobe check` and `vpnprobe setup` exit `0` only when every dependency is
+available and `1` otherwise.

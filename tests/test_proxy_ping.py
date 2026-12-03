@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ from vpnprobe.errors import ConfigurationError
 from vpnprobe.models import ProxyDcTest, ProxyTestResult
 from vpnprobe.proxy_ping_cli import run_proxy_ping
 from vpnprobe.proxy_ping_worker import main, ping_once
+from vpnprobe.tdlib import TdlibError
 
 PROXY_URL = "tg://proxy?server=proxy.example&port=443&secret=00112233445566778899aabbccddeeff"
 
@@ -63,8 +65,8 @@ async def test_isolated_ping_process_results(
     assert capsys.readouterr().out == "OK 42.0 ms\n"
     assert await run_proxy_ping(PROXY_URL, settings, 1, "2") == 1
     assert capsys.readouterr().err == "ERR 10.0 ms refused\n"
-    assert await run_proxy_ping(PROXY_URL, settings, 1, "1") == 1
-    assert "exited with code -6" in capsys.readouterr().err
+    assert await run_proxy_ping(PROXY_URL, settings, 1, "1") == 2
+    assert capsys.readouterr().err == "ERROR_COMMAND TDLib ping helper exited with code -6\n"
 
 
 @pytest.mark.asyncio
@@ -82,7 +84,7 @@ async def test_isolated_ping_process_timeout(
     monkeypatch.setattr("vpnprobe.proxy_ping_cli.asyncio.create_subprocess_exec", create)
     monkeypatch.setattr("vpnprobe.proxy_ping_cli.stop_process_group", stop)
     quick = replace(settings, process_stop_timeout=0.001)
-    assert await run_proxy_ping(PROXY_URL, quick, 0.001, "ALL") == 1
+    assert await run_proxy_ping(PROXY_URL, quick, 0.001, "ALL") == 2
     assert process.killed
     assert "helper did not stop" in capsys.readouterr().err
 
@@ -146,9 +148,20 @@ def test_ping_worker_result_and_main(
         raise ConfigurationError("invalid proxy")
 
     monkeypatch.setattr("vpnprobe.proxy_ping_worker.telegram_proxy", invalid)
+    assert ping_once(PROXY_URL, "", 1, "1") == (2, "ERROR_COMMAND invalid proxy")
+
+    class Failing(Client):
+        def ping(self, *_args: object) -> ProxyTestResult:
+            raise TdlibError("TDLib testProxy failed: refused")
+
+    monkeypatch.setattr(
+        "vpnprobe.proxy_ping_worker.telegram_proxy",
+        lambda _value: SimpleNamespace(server="s", port=1, secret="00"),
+    )
+    monkeypatch.setattr("vpnprobe.proxy_ping_worker.TdJson", Failing)
     code, message = ping_once(PROXY_URL, "", 1, "1")
     assert code == 1
-    assert message.endswith(" ms invalid proxy")
+    assert message.endswith(" ms TDLib testProxy failed: refused")
 
     monkeypatch.setattr("vpnprobe.proxy_ping_worker.telegram_proxy", lambda _value: object())
     monkeypatch.setattr("vpnprobe.proxy_ping_worker.ping_once", lambda *_args: (0, "OK 1.0 ms"))

@@ -26,6 +26,7 @@ from vpnprobe.tdlib import TdJson
 
 PINNED_XRAY_KNIFE = "10.1.1"
 PINNED_HYSTERIA = "2.12.1"
+PINNED_XRAY = "26.11.9"
 TDLIB_PACKAGE = "libtdjson1.8.38"
 SYSTEM_BIN = Path("/usr/local/bin")
 DOWNLOAD_TIMEOUT = 120.0
@@ -33,11 +34,13 @@ DOWNLOAD_TIMEOUT = 120.0
 USER_AGENT = f"vpnprobe/{__version__}"
 
 XRAY_KNIFE_RELEASES = "https://github.com/lilendian0x00/xray-knife/releases"
+XRAY_RELEASES = "https://github.com/XTLS/Xray-core/releases"
 HYSTERIA_DOWNLOADS = "https://download.hysteria.network/app"
 
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 _ARCHITECTURES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 _XRAY_KNIFE_ASSETS = {"amd64": "Xray-knife-linux-64.zip", "arm64": "Xray-knife-linux-arm64-v8a.zip"}
+_XRAY_ASSETS = {"amd64": "Xray-linux-64.zip", "arm64": "Xray-linux-arm64-v8a.zip"}
 
 Ask = Callable[[str], str]
 
@@ -132,7 +135,7 @@ def _digest_from_dgst(text: str) -> str:
         key, _, value = line.partition("=")
         if key.strip() == "SHA2-256" and value.strip():
             return value.strip()
-    raise SetupError("xray-knife digest file has no SHA2-256 entry")
+    raise SetupError("Digest file has no SHA2-256 entry")
 
 
 def _digest_from_hashes(text: str, name: str) -> str:
@@ -147,15 +150,29 @@ def _latest_xray_knife(_architecture: str) -> str:
     return _version_in(_redirect_location(f"{XRAY_KNIFE_RELEASES}/latest"))
 
 
-def _download_xray_knife(version: str, architecture: str) -> bytes:
-    url = f"{XRAY_KNIFE_RELEASES}/download/v{version}/{_XRAY_KNIFE_ASSETS[architecture]}"
+def _download_zip_release(releases: str, version: str, asset: str, member: str) -> bytes:
+    """Download a GitHub release archive, verify its .dgst SHA-256, and extract member."""
+    url = f"{releases}/download/v{version}/{asset}"
     archive = _fetch(url)
     _verify(archive, _digest_from_dgst(_fetch(f"{url}.dgst").decode()), url)
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
         try:
-            return bundle.read("xray-knife")
+            return bundle.read(member)
         except KeyError:
-            raise SetupError(f"{url} does not contain xray-knife") from None
+            raise SetupError(f"{url} does not contain {member}") from None
+
+
+def _download_xray_knife(version: str, architecture: str) -> bytes:
+    asset = _XRAY_KNIFE_ASSETS[architecture]
+    return _download_zip_release(XRAY_KNIFE_RELEASES, version, asset, "xray-knife")
+
+
+def _latest_xray(_architecture: str) -> str:
+    return _version_in(_redirect_location(f"{XRAY_RELEASES}/latest"))
+
+
+def _download_xray(version: str, architecture: str) -> bytes:
+    return _download_zip_release(XRAY_RELEASES, version, _XRAY_ASSETS[architecture], "xray")
 
 
 def _latest_hysteria(architecture: str) -> str:
@@ -182,6 +199,7 @@ def _tools() -> tuple[_Tool, ...]:
             _download_xray_knife,
         ),
         _Tool("hysteria", PINNED_HYSTERIA, ("version",), _latest_hysteria, _download_hysteria),
+        _Tool("xray", PINNED_XRAY, ("version",), _latest_xray, _download_xray),
     )
 
 

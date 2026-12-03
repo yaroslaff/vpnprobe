@@ -21,6 +21,7 @@ from vpnprobe.xray import (
     condense_output,
     hysteria_client_config,
     start_tunnel,
+    start_xray_tunnel,
 )
 
 
@@ -121,7 +122,7 @@ async def test_hysteria2_tunnel_uses_native_client(
     monkeypatch.setattr(asyncio, "create_subprocess_exec", create)
     monkeypatch.setattr("vpnprobe.xray._random_free_port", lambda: 23456)
 
-    async def ready(_tunnel: Tunnel, _timeout: float) -> None:
+    async def ready(_tunnel: Tunnel, _timeout: float, _tool: str) -> None:
         return None
 
     monkeypatch.setattr("vpnprobe.xray._wait_for_socks", ready)
@@ -210,9 +211,7 @@ async def test_hysteria_start_failure_removes_config(
 ) -> None:  # type: ignore[no-untyped-def]
     config_path = tmp_path / "secret.json"
     config_path.write_text("{}")
-    monkeypatch.setattr(
-        "vpnprobe.xray._writehysteria_client_config", lambda _url, _port: config_path
-    )
+    monkeypatch.setattr("vpnprobe.xray._write_config", lambda _config, _prefix: config_path)
 
     async def cannot_start(*_args: object, **_kwargs: object) -> FakeProcess:
         raise OSError("missing")
@@ -374,3 +373,42 @@ async def test_cancelled_tunnel_start_stops_spawned_process(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert stopped
+
+
+@pytest.mark.asyncio
+async def test_xray_tunnel_writes_private_config_and_reads_merged_output(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    process = FakeProcess()
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    async def create(*args: object, **kwargs: object) -> FakeProcess:
+        calls.append((args, kwargs))
+        return process
+
+    async def ready(_tunnel: Tunnel, _timeout: float, tool: str) -> None:
+        assert tool == "Xray"
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create)
+    monkeypatch.setattr("vpnprobe.xray._wait_for_socks", ready)
+    tunnel = await start_xray_tunnel({"inbounds": []}, "/opt/xray", settings, 34567)
+    ((args, kwargs),) = calls
+    assert args[:3] == ("/opt/xray", "run", "-c")
+    assert kwargs["stderr"] == asyncio.subprocess.STDOUT
+    assert tunnel.config_path is not None
+    assert tunnel.config_path.stat().st_mode & 0o777 == 0o600
+    assert json.loads(tunnel.config_path.read_text()) == {"inbounds": []}
+    assert tunnel.merged_output
+    assert tunnel.proxy_url == "socks5://127.0.0.1:34567"
+
+    class Output:
+        async def read(self) -> bytes:
+            return b"Failed to start: bad config"
+
+    process.stdout = Output()  # type: ignore[assignment]
+    assert await tunnel.error_output() == "Failed to start: bad config"
+    monkeypatch.setattr(os, "killpg", lambda _pid, _sig: None)
+    monkeypatch.setattr("vpnprobe.processes._process_group_exists", lambda _pid: False)
+    path = tunnel.config_path
+    await tunnel.stop()
+    assert not path.exists()

@@ -6,7 +6,8 @@ from typing import ClassVar
 import aiohttp
 import pytest
 
-from vpnprobe.vpn_ping_cli import check_vpn, run_vpn_ping
+from vpnprobe.errors import ConfigurationError
+from vpnprobe.vpn_ping_cli import check_vpn, find_executable, require_probe_tools, run_vpn_ping
 from vpnprobe.xray import TunnelError
 
 VLESS_URL = "vless://id@example.com:443?security=reality"
@@ -329,3 +330,68 @@ async def test_check_vpn_is_silent(
     monkeypatch.setattr("vpnprobe.vpn_ping_cli.start_tunnel", failed)
     assert await check_vpn(VLESS_URL, settings) == "bad config"
     assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.asyncio
+async def test_check_vpn_via_runs_xray(
+    settings,  # type: ignore[no-untyped-def]
+    tunnel: FakeTunnel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[tuple[object, str, int]] = []
+
+    async def generate(url: str, **options: object) -> dict[str, object]:
+        assert options["via"] == "socks5://127.0.0.1:40000"
+        return {"port": options["port"]}
+
+    async def start_xray(
+        config: dict[str, object], xray_path: str, _settings: object, port: int
+    ) -> FakeTunnel:
+        started.append((config, xray_path, port))
+        return tunnel
+
+    monkeypatch.setattr("vpnprobe.vpn_ping_cli.free_port", lambda: 34567)
+    monkeypatch.setattr("vpnprobe.vpn_ping_cli.generate_xray_config", generate)
+    monkeypatch.setattr("vpnprobe.vpn_ping_cli.start_xray_tunnel", start_xray)
+    Session.responses = [Response(204)]
+    assert await check_vpn(VLESS_URL, settings, 1, via="socks5://127.0.0.1:40000") is None
+    assert started == [({"port": 34567}, "xray", 34567)]
+
+    async def rejected(_url: str, **_options: object) -> dict[str, object]:
+        raise ConfigurationError("xray-knife rejected the URL: bad")
+
+    monkeypatch.setattr("vpnprobe.vpn_ping_cli.generate_xray_config", rejected)
+    assert await check_vpn(VLESS_URL, settings, 1, via="socks5://127.0.0.1:40000") == (
+        "xray-knife rejected the URL: bad"
+    )
+
+
+@pytest.mark.parametrize(
+    ("urls", "via", "missing", "message"),
+    (
+        ((VLESS_URL,), None, "xray-knife", "xray-knife executable not found: xray-knife"),
+        ((HYSTERIA2_URL,), None, "hysteria", "hysteria executable not found: hysteria"),
+        ((HYSTERIA2_URL,), "socks5://127.0.0.1:1", "xray", "Xray-core executable not found"),
+        ((VLESS_URL,), "socks5://127.0.0.1:1", "xray-knife", "xray-knife executable not found"),
+    ),
+)
+def test_require_probe_tools(
+    urls: tuple[str, ...],
+    via: str | None,
+    missing: str,
+    message: str,
+    settings,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "vpnprobe.vpn_ping_cli.find_executable",
+        lambda path: None if path == missing else f"/usr/bin/{path}",
+    )
+    with pytest.raises(ConfigurationError, match=message):
+        require_probe_tools(urls, settings, via)
+    monkeypatch.setattr("vpnprobe.vpn_ping_cli.find_executable", lambda path: f"/usr/bin/{path}")
+    require_probe_tools(urls, settings, via)
+
+
+def test_find_executable() -> None:
+    assert find_executable("/nonexistent/tool") is None

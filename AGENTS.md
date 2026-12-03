@@ -10,6 +10,7 @@
   URL or for a live node of a subscription.
 - Keep `vpnprobe` independent of vpnshare persistence and product logic. Do not add SQLite, SQLAlchemy, Alembic, Telegram Bot API, user, distribution, or scheduling dependencies.
 - Expose one typed asyncio-native Python API and make the CLI a thin adapter over that API.
+- Exit codes of `ping` and `genconf`: `0` success; `1` only when our side works and the VPN node or proxy itself fails; `2` for every problem on our side (invalid input or options, an unusable subscription, a missing or broken dependency, a failed helper process). Check required tools before probing so a local problem is never reported as a dead node.
 - Keep the `ping` contract intentionally minimal: its required result is only whether the probe succeeded, represented by a conventional integer status code. Structured latency, speed, DC, or diagnostic results are not required. The library may print or inherit useful human-readable output from probe tools such as xray-knife so an interactive user can see optional details.
 - Do not read vpnshare configuration or databases. Accept inputs and options explicitly and write only disposable runtime data to temporary directories.
 

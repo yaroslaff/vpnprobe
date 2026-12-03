@@ -91,14 +91,27 @@ def test_downloads_verify_published_checksums(monkeypatch: pytest.MonkeyPatch) -
         installer._download_xray_knife("10.1.1", "amd64")
 
 
+def test_xray_download_verifies_dgst(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = f"{installer.XRAY_RELEASES}/download/v26.11.9/Xray-linux-arm64-v8a.zip"
+    archive = zipped("xray", b"xray core")
+    files = {url: archive, f"{url}.dgst": f"SHA2-256= {sha256(archive)}\n".encode()}
+    monkeypatch.setattr(installer, "_fetch", files.__getitem__)
+    assert installer._download_xray("26.11.9", "arm64") == b"xray core"
+    files[f"{url}.dgst"] = b"MD5= aa\n"
+    with pytest.raises(SetupError, match="no SHA2-256"):
+        installer._download_xray("26.11.9", "arm64")
+
+
 def test_latest_versions_come_from_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
     locations = {
         f"{installer.XRAY_KNIFE_RELEASES}/latest": (f"{installer.XRAY_KNIFE_RELEASES}/tag/v11.2.0"),
         f"{installer.HYSTERIA_DOWNLOADS}/latest/hysteria-linux-amd64": (
             f"{installer.HYSTERIA_DOWNLOADS}/v2.12.2/hysteria-linux-amd64"
         ),
+        f"{installer.XRAY_RELEASES}/latest": f"{installer.XRAY_RELEASES}/tag/v26.11.9",
     }
     monkeypatch.setattr(installer, "_redirect_location", locations.__getitem__)
+    assert installer._latest_xray("amd64") == "26.11.9"
     assert installer._latest_xray_knife("amd64") == "11.2.0"
     assert installer._latest_hysteria("amd64") == "2.12.2"
 
@@ -194,7 +207,7 @@ def test_install_executable_replaces_atomically(tmp_path: Path) -> None:
 def fake_system(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
     """Patch every external effect of run_setup and record what it did."""
     state: dict[str, Any] = {
-        "installed": {"xray-knife": None, "hysteria": None},
+        "installed": {"xray-knife": None, "hysteria": None, "xray": installer.PINNED_XRAY},
         "downloads": [],
         "commands": [],
         "tdlib": True,
@@ -209,6 +222,7 @@ def fake_system(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, An
     )
     monkeypatch.setattr(installer, "_latest_xray_knife", lambda _arch: "11.2.0")
     monkeypatch.setattr(installer, "_latest_hysteria", lambda _arch: "2.12.2")
+    monkeypatch.setattr(installer, "_latest_xray", lambda _arch: installer.PINNED_XRAY)
 
     def download(name: str) -> Any:
         def fetch(version: str, _architecture: str) -> bytes:
@@ -260,7 +274,11 @@ def test_setup_installs_latest_into_user_bin(
 def test_setup_pin_replaces_only_mismatched_versions(
     fake_system: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake_system["installed"] = {"xray-knife": "10.1.1", "hysteria": "2.12.2"}
+    fake_system["installed"] = {
+        "xray-knife": "10.1.1",
+        "hysteria": "2.12.2",
+        "xray": installer.PINNED_XRAY,
+    }
     assert installer.run_setup(pin=True, yes=True, interactive=False) == 0
     assert fake_system["downloads"] == [("hysteria", "2.12.1")]
     output = capsys.readouterr().out
@@ -302,7 +320,11 @@ def test_setup_reports_step_errors_and_continues(
 def test_setup_tdlib_as_user_and_root(
     fake_system: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake_system["installed"] = {"xray-knife": "11.2.0", "hysteria": "2.12.2"}
+    fake_system["installed"] = {
+        "xray-knife": "11.2.0",
+        "hysteria": "2.12.2",
+        "xray": installer.PINNED_XRAY,
+    }
     fake_system["tdlib"] = False
     installer.run_setup(yes=True, interactive=False)
     assert "sudo apt install libtdjson1.8.38" in capsys.readouterr().out

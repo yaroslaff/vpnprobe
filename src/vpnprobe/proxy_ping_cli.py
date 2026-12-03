@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import sys
-import time
 
 from vpnprobe.config import ProbeConfig
 from vpnprobe.processes import stop_process_group
@@ -16,7 +15,6 @@ async def run_proxy_ping(
     timeout_seconds: float,
     dc: str,
 ) -> int:
-    started = time.perf_counter()
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
@@ -37,12 +35,8 @@ async def run_proxy_ping(
         async with asyncio.timeout(maximum_runtime + settings.process_stop_timeout):
             stdout, stderr = await process.communicate()
     except TimeoutError:
-        elapsed_ms = (time.perf_counter() - started) * 1000
-        print(
-            f"ERR {elapsed_ms:.1f} ms TDLib ping helper did not stop",
-            file=sys.stderr,
-        )
-        return 1
+        print("ERROR_COMMAND TDLib ping helper did not stop", file=sys.stderr)
+        return 2
     finally:
         await stop_process_group(process, settings.process_stop_timeout)
 
@@ -50,12 +44,12 @@ async def run_proxy_ping(
         print(stdout.decode(errors="replace").rstrip())
     if stderr:
         print(stderr.decode(errors="replace").rstrip(), file=sys.stderr)
-    if process.returncode in {0, 1}:
+    if process.returncode in {0, 1, 2}:
         return process.returncode
 
-    elapsed_ms = (time.perf_counter() - started) * 1000
+    # A crash of the helper (for example inside TDLib) is a local problem.
     print(
-        f"ERR {elapsed_ms:.1f} ms TDLib ping helper exited with code {process.returncode}",
+        f"ERROR_COMMAND TDLib ping helper exited with code {process.returncode}",
         file=sys.stderr,
     )
-    return 1
+    return 2

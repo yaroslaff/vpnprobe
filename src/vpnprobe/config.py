@@ -78,6 +78,8 @@ class Settings:
 
     xray_knife_path: str = "xray-knife"
     hysteria_path: str = "hysteria"
+    # Xray-core runs only probes that go through an upstream SOCKS5 proxy (--via).
+    xray_path: str = "xray"
     key_check_timeout: float = 300.0
     process_stop_timeout: float = 5.0
     tunnel_settle_delay: float = 3.0

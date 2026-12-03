@@ -14,10 +14,10 @@ from vpnprobe.genconf import (
     GenconfOptions,
     genconf,
     generate_hysteria_config,
-    generate_xray_config,
     node_label,
     select_index,
 )
+from vpnprobe.xray_config import generate_xray_config
 
 genconf_module = importlib.import_module("vpnprobe.genconf")
 
@@ -181,7 +181,10 @@ def subscription(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         assert url == SUBSCRIPTION
         return NODES
 
-    async def check(node: str, _settings: object, _timeout: float | None) -> str | None:
+    async def check(
+        node: str, _settings: object, _timeout: float | None, *, via: str | None = None
+    ) -> str | None:
+        assert via is None
         probed.append(node)
         return "timed out" if "c.example" in node else None
 
@@ -219,7 +222,9 @@ async def test_subscription_without_live_nodes(monkeypatch: pytest.MonkeyPatch) 
     async def fetch(_url: str, _settings: object) -> list[str]:
         return ["vless://id@b.example:443"]
 
-    async def dead(_node: str, _settings: object, _timeout: float | None) -> str | None:
+    async def dead(
+        _node: str, _settings: object, _timeout: float | None, *, via: str | None = None
+    ) -> str | None:
         return "refused"
 
     monkeypatch.setattr(genconf_module, "fetch_subscription", fetch)
@@ -256,3 +261,33 @@ def test_cli_no_live_node_exits_1(
         cli.main()
     assert result.value.code == 1
     assert capsys.readouterr() == ("", "ERR Index 5 is out of range for 3 live nodes\n")
+
+
+async def test_via_is_used_for_probes_and_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str | None] = []
+
+    async def fetch(_url: str, _settings: object) -> list[str]:
+        return ["hysteria2://p@a.example:443#A"]
+
+    async def check(
+        _node: str, _settings: object, _timeout: float | None, *, via: str | None = None
+    ) -> str | None:
+        seen.append(via)
+        return None
+
+    monkeypatch.setattr(genconf_module, "fetch_subscription", fetch)
+    monkeypatch.setattr(genconf_module, "check_vpn", check)
+    lines: list[str] = []
+    via = "socks5://user:secret@127.0.0.1:40000"
+    config = await genconf(SUBSCRIPTION, GenconfOptions(via=via), lines.append)
+    assert seen == [via]
+    assert config["outbounds"][1]["tag"] == "upstream"
+    assert lines[-1] == "SOCKS5 127.0.0.1:1080 -> hysteria2 a.example (A) via 127.0.0.1:40000"
+    assert "secret" not in "".join(lines)
+
+
+async def test_via_rejects_native_hysteria_format() -> None:
+    with pytest.raises(ConfigurationError, match="native Hysteria client"):
+        await genconf(GECKO, GenconfOptions(format="hysteria", via="socks5://127.0.0.1:1"))
+    with pytest.raises(ConfigurationError, match="--via must be"):
+        await genconf(GECKO, GenconfOptions(via="socks5://127.0.0.1"))

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import shutil
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import replace
 from urllib.parse import urlsplit
 
@@ -13,8 +14,10 @@ import aiohttp
 from aiohttp_socks import ProxyConnectionError, ProxyConnector, ProxyError, ProxyTimeoutError
 
 from vpnprobe.config import Settings
+from vpnprobe.errors import ConfigurationError, ProbeError
 from vpnprobe.processes import stop_process_group
-from vpnprobe.xray import Tunnel, TunnelError, start_tunnel
+from vpnprobe.xray import Tunnel, TunnelError, free_port, start_tunnel, start_xray_tunnel
+from vpnprobe.xray_config import generate_xray_config
 
 # xray-knife and the Hysteria client report their own verdicts on stdout but always
 # exit 0, so the probe result is decided by our own request through the tunnel.
@@ -112,9 +115,51 @@ async def _measure_download(session: aiohttp.ClientSession, settings: Settings) 
     return byte_count * 8 / elapsed / 1_000_000
 
 
+def find_executable(path: str) -> str | None:
+    return shutil.which(path)
+
+
+def require_probe_tools(urls: Iterable[str], settings: Settings, via: str | None = None) -> None:
+    """Raise ConfigurationError when an executable that probing these URLs needs is missing.
+
+    A missing tool is a local problem, so it must not be reported as a failed VPN node.
+    """
+    hysteria = False
+    other = False
+    for url in urls:
+        if _protocol_label(url) == "hysteria2":
+            hysteria = True
+        else:
+            other = True
+    tools: list[tuple[str, str]] = []
+    if via:
+        tools.append(("Xray-core", settings.xray_path))
+    elif hysteria:
+        tools.append(("hysteria", settings.hysteria_path))
+    if other:
+        # Without --via it runs the tunnel; with --via it decodes the URL for Xray.
+        tools.append(("xray-knife", settings.xray_knife_path))
+    for name, path in tools:
+        if find_executable(path) is None:
+            raise ConfigurationError(f"{name} executable not found: {path}; run vpnprobe setup")
+
+
+async def _start(url: str, settings: Settings, via: str | None) -> Tunnel:
+    if not via:
+        return await start_tunnel(url, settings)
+    port = free_port()
+    try:
+        config = await generate_xray_config(
+            url, port=port, xray_knife_path=settings.xray_knife_path, via=via
+        )
+    except ProbeError as exc:
+        raise TunnelError(str(exc)) from None
+    return await start_xray_tunnel(config, settings.xray_path, settings, port)
+
+
 @contextlib.asynccontextmanager
 async def _connected_session(
-    url: str, settings: Settings, timeout_seconds: float
+    url: str, settings: Settings, timeout_seconds: float, via: str | None = None
 ) -> AsyncIterator[tuple[aiohttp.ClientSession, Settings, int]]:
     """Open a tunnel and yield a session through it once connectivity is confirmed."""
     timeout = timeout_seconds
@@ -128,7 +173,7 @@ async def _connected_session(
     try:
         try:
             async with asyncio.timeout_at(deadline):
-                tunnel = await start_tunnel(url, effective)
+                tunnel = await _start(url, effective, via)
         except TimeoutError:
             raise TunnelError(f"Tunnel was not ready after {timeout:g}s") from None
         connector = ProxyConnector.from_url(tunnel.proxy_url, rdns=True, force_close=True)
@@ -146,12 +191,19 @@ async def _connected_session(
 
 
 async def check_vpn(
-    url: str, settings: Settings, timeout_seconds: float | None = None
+    url: str,
+    settings: Settings,
+    timeout_seconds: float | None = None,
+    *,
+    via: str | None = None,
 ) -> str | None:
-    """Silently probe one direct VPN URL: None when traffic flows, otherwise the cause."""
+    """Silently probe one direct VPN URL: None when traffic flows, otherwise the cause.
+
+    With ``via`` the probe runs Xray-core and reaches the server through that SOCKS5 proxy.
+    """
     try:
         async with _connected_session(
-            url, settings, timeout_seconds or settings.connectivity_check_timeout
+            url, settings, timeout_seconds or settings.connectivity_check_timeout, via
         ):
             return None
     except PROBE_ERRORS as exc:
@@ -164,13 +216,18 @@ async def run_vpn_ping(
     timeout_seconds: float | None,
     *,
     speedtest: bool,
+    via: str | None = None,
 ) -> int:
     """Probe one direct VPN URL and return 0 only when traffic really flows."""
     label = _protocol_label(url)
     await print_details(url, settings)
     timeout = timeout_seconds or settings.connectivity_check_timeout
     try:
-        async with _connected_session(url, settings, timeout) as (session, effective, status):
+        async with _connected_session(url, settings, timeout, via) as (
+            session,
+            effective,
+            status,
+        ):
             print(f"OK {label} connectivity HTTP {status}", flush=True)
             if speedtest:
                 async with asyncio.timeout(timeout):

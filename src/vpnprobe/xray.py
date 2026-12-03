@@ -65,6 +65,8 @@ class Tunnel:
     username: str = ""
     password: str = ""
     config_path: Path | None = None
+    # The tool writes its diagnostics to stdout, which also carries its stderr.
+    merged_output: bool = False
     _stop_task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
 
     @property
@@ -76,9 +78,10 @@ class Tunnel:
         return f"socks5://127.0.0.1:{self.port}"
 
     async def error_output(self) -> str:
-        if self.process.stderr is None:
+        stream = self.process.stdout if self.merged_output else self.process.stderr
+        if stream is None:
             return ""
-        data = await self.process.stderr.read()
+        data = await stream.read()
         return condense_output(data.decode(errors="replace").strip())
 
     async def entry_ip(self, config_url: str) -> str | None:
@@ -231,12 +234,13 @@ def validate_hysteria_url(config_url: str) -> None:
         raise ConfigurationError(str(exc)) from None
 
 
-def _writehysteria_client_config(config_url: str, port: int) -> Path:
-    descriptor, name = tempfile.mkstemp(prefix="vpnprobe-hysteria-", suffix=".json")
+def _write_config(config: dict[str, object], prefix: str) -> Path:
+    """Write a client configuration to a private (mode 0600) temporary file."""
+    descriptor, name = tempfile.mkstemp(prefix=prefix, suffix=".json")
     path = Path(name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(hysteria_client_config(config_url, port), stream)
+            json.dump(config, stream)
             stream.write("\n")
     except BaseException:
         with contextlib.suppress(OSError):
@@ -245,19 +249,19 @@ def _writehysteria_client_config(config_url: str, port: int) -> Path:
     return path
 
 
-async def _wait_for_socks(tunnel: Tunnel, timeout_seconds: float) -> None:
+async def _wait_for_socks(tunnel: Tunnel, timeout_seconds: float, tool: str = "Hysteria") -> None:
     deadline = asyncio.get_running_loop().time() + timeout_seconds
     while True:
         if tunnel.process.returncode is not None:
             detail = await tunnel.error_output()
-            raise TunnelError(f"Hysteria exited before SOCKS was ready: {detail}")
+            raise TunnelError(f"{tool} exited before SOCKS was ready: {detail}")
         try:
             reader, writer = await asyncio.open_connection("127.0.0.1", tunnel.port)
         except OSError:
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 raise TunnelError(
-                    f"Hysteria SOCKS was not ready after {timeout_seconds:g}s"
+                    f"{tool} SOCKS was not ready after {timeout_seconds:g}s"
                 ) from None
             await asyncio.sleep(min(0.05, remaining))
         else:
@@ -267,8 +271,44 @@ async def _wait_for_socks(tunnel: Tunnel, timeout_seconds: float) -> None:
             return
 
 
+async def _start_config_tunnel(
+    arguments: list[str],
+    config_path: Path,
+    settings: ProbeConfig,
+    port: int,
+    tool: str,
+    *,
+    merge_output: bool = False,
+) -> Tunnel:
+    # Xray reports startup failures on stdout, so its streams are read as one.
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *arguments,
+            stdout=asyncio.subprocess.PIPE if merge_output else asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.STDOUT if merge_output else asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            os.unlink(config_path)
+        raise TunnelError(f"Cannot start {tool}: {exc}") from exc
+    tunnel = Tunnel(
+        process,
+        port,
+        settings.process_stop_timeout,
+        config_path=config_path,
+        merged_output=merge_output,
+    )
+    try:
+        await _wait_for_socks(tunnel, settings.connectivity_check_timeout, tool)
+    except BaseException:
+        await tunnel.stop()
+        raise
+    return tunnel
+
+
 async def _start_hysteria_tunnel(config_url: str, settings: ProbeConfig, port: int) -> Tunnel:
-    config_path = _writehysteria_client_config(config_url, port)
+    config_path = _write_config(hysteria_client_config(config_url, port), "vpnprobe-hysteria-")
     arguments = [
         settings.hysteria_path,
         "client",
@@ -278,23 +318,22 @@ async def _start_hysteria_tunnel(config_url: str, settings: ProbeConfig, port: i
         "--config",
         str(config_path),
     ]
-    try:
-        process = await asyncio.create_subprocess_exec(
-            *arguments,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
-    except OSError as exc:
-        config_path.unlink(missing_ok=True)
-        raise TunnelError(f"Cannot start Hysteria: {exc}") from exc
-    tunnel = Tunnel(process, port, settings.process_stop_timeout, config_path=config_path)
-    try:
-        await _wait_for_socks(tunnel, settings.connectivity_check_timeout)
-    except BaseException:
-        await tunnel.stop()
-        raise
-    return tunnel
+    return await _start_config_tunnel(arguments, config_path, settings, port, "Hysteria")
+
+
+async def start_xray_tunnel(
+    config: dict[str, object], xray_path: str, settings: ProbeConfig, port: int
+) -> Tunnel:
+    """Run Xray-core with a ready configuration whose SOCKS5 inbound listens on port."""
+    config_path = _write_config(config, "vpnprobe-xray-")
+    arguments = [xray_path, "run", "-c", str(config_path)]
+    return await _start_config_tunnel(
+        arguments, config_path, settings, port, "Xray", merge_output=True
+    )
+
+
+def free_port() -> int:
+    return _random_free_port()
 
 
 async def start_tunnel(config_url: str, settings: ProbeConfig) -> Tunnel:

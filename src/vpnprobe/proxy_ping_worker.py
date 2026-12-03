@@ -25,7 +25,10 @@ def ping_once(url: str, library: str, timeout: float, dc: str) -> tuple[int, str
             timeout,
             telegram_proxy_dc_ids(dc),
         )
-    except (ConfigurationError, TdlibError, OSError) as exc:
+    except ConfigurationError as exc:
+        # An unusable TDLib is a local problem, not a failed proxy.
+        return 2, f"ERROR_COMMAND {str(exc).strip() or type(exc).__name__}"
+    except (TdlibError, OSError) as exc:
         elapsed_ms = (time.perf_counter() - started) * 1000
         detail = str(exc).strip() or type(exc).__name__
         return 1, f"ERR {elapsed_ms:.1f} ms {detail}"
