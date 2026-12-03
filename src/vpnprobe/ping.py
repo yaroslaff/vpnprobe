@@ -34,7 +34,7 @@ class PingOptions:
     process_stop_timeout: float = 5.0
 
 
-def _validate_vpn_url(url: str) -> None:
+def validate_vpn_url(url: str) -> None:
     """Raise ConfigurationError for a direct VPN URL that cannot even be probed."""
     try:
         parsed = urlsplit(url.strip())
@@ -75,7 +75,7 @@ async def ping(url: str, options: PingOptions | None = None) -> int:
         return await run_proxy_ping(url, settings, timeout, dc)
     if options.dc is not None:
         raise ConfigurationError("--dc is supported only for MTProto proxies")
-    _validate_vpn_url(url)
+    validate_vpn_url(url)
     return await run_vpn_ping(
         url,
         settings,

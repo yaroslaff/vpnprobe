@@ -1,6 +1,12 @@
 """Unprivileged VPN and MTProto probing library."""
 
 from vpnprobe.config import ProbeConfig, Settings
+from vpnprobe.genconf import (
+    GenconfOptions,
+    genconf,
+    generate_hysteria_config,
+    generate_xray_config,
+)
 from vpnprobe.identity import (
     Identity,
     TelegramProxy,
@@ -22,9 +28,10 @@ from vpnprobe.verification import (
     verify_key,
 )
 
-__version__ = "0.6.1"
+__version__ = "0.7.0"
 
 __all__ = [
+    "GenconfOptions",
     "GeoData",
     "Identity",
     "Outcome",
@@ -39,6 +46,9 @@ __all__ = [
     "TelegramWebProxy",
     "VerificationResult",
     "fetch_subscription",
+    "genconf",
+    "generate_hysteria_config",
+    "generate_xray_config",
     "identify",
     "is_telegram_proxy",
     "is_telegram_web_proxy",

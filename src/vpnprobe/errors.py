@@ -19,3 +19,7 @@ class SetupError(ProbeError):
 
 class ProxyCheckError(Exception):
     """A Telegram proxy check ran and no selected DC answered."""
+
+
+class NodeSelectionError(ProbeError):
+    """A subscription was checked and no live node matches the selection."""

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from urllib.parse import urlsplit
 
@@ -110,17 +112,12 @@ async def _measure_download(session: aiohttp.ClientSession, settings: Settings) 
     return byte_count * 8 / elapsed / 1_000_000
 
 
-async def run_vpn_ping(
-    url: str,
-    settings: Settings,
-    timeout_seconds: float | None,
-    *,
-    speedtest: bool,
-) -> int:
-    """Probe one direct VPN URL and return 0 only when traffic really flows."""
-    label = _protocol_label(url)
-    await print_details(url, settings)
-    timeout = timeout_seconds or settings.connectivity_check_timeout
+@contextlib.asynccontextmanager
+async def _connected_session(
+    url: str, settings: Settings, timeout_seconds: float
+) -> AsyncIterator[tuple[aiohttp.ClientSession, Settings, int]]:
+    """Open a tunnel and yield a session through it once connectivity is confirmed."""
+    timeout = timeout_seconds
     effective = replace(
         settings,
         key_check_timeout=timeout,
@@ -142,6 +139,38 @@ async def run_vpn_ping(
             trust_env=False,
         ) as session:
             status = await _wait_for_connectivity(session, effective, tunnel, deadline)
+            yield session, effective, status
+    finally:
+        if tunnel is not None:
+            await tunnel.stop()
+
+
+async def check_vpn(
+    url: str, settings: Settings, timeout_seconds: float | None = None
+) -> str | None:
+    """Silently probe one direct VPN URL: None when traffic flows, otherwise the cause."""
+    try:
+        async with _connected_session(
+            url, settings, timeout_seconds or settings.connectivity_check_timeout
+        ):
+            return None
+    except PROBE_ERRORS as exc:
+        return str(exc).strip() or type(exc).__name__
+
+
+async def run_vpn_ping(
+    url: str,
+    settings: Settings,
+    timeout_seconds: float | None,
+    *,
+    speedtest: bool,
+) -> int:
+    """Probe one direct VPN URL and return 0 only when traffic really flows."""
+    label = _protocol_label(url)
+    await print_details(url, settings)
+    timeout = timeout_seconds or settings.connectivity_check_timeout
+    try:
+        async with _connected_session(url, settings, timeout) as (session, effective, status):
             print(f"OK {label} connectivity HTTP {status}", flush=True)
             if speedtest:
                 async with asyncio.timeout(timeout):
@@ -151,6 +180,3 @@ async def run_vpn_ping(
         detail = str(exc).strip() or type(exc).__name__
         print(f"ERR {label} {detail}", file=sys.stderr)
         return 1
-    finally:
-        if tunnel is not None:
-            await tunnel.stop()

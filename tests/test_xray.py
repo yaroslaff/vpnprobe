@@ -14,12 +14,12 @@ from vpnprobe.xray import (
     ERROR_OUTPUT_CHARS,
     Tunnel,
     TunnelError,
-    _hysteria_config,
     _process_tree_remote_ip,
     _random_free_port,
     _start_hysteria_tunnel,
     _wait_for_socks,
     condense_output,
+    hysteria_client_config,
     start_tunnel,
 )
 
@@ -143,15 +143,15 @@ async def test_hysteria2_tunnel_uses_native_client(
     assert not path.exists()
 
 
-def test_hysteria_config_validation() -> None:
-    config = _hysteria_config(
+def testhysteria_client_config_validation() -> None:
+    config = hysteria_client_config(
         "hysteria2://p%3Aa@[2001:db8::1]:443?insecure=1&pinSHA256=abc",
         23456,
     )
     assert config["server"] == "[2001:db8::1]:443"
     assert config["auth"] == "p:a"
     assert config["tls"] == {"insecure": True, "pinSHA256": "abc"}
-    gecko = _hysteria_config(
+    gecko = hysteria_client_config(
         "hysteria2://password@example.com:443?obfs=gecko&obfs-password=secret",
         23456,
     )
@@ -169,7 +169,7 @@ def test_hysteria_config_validation() -> None:
     )
     for url in invalid:
         with pytest.raises(TunnelError):
-            _hysteria_config(url, 23456)
+            hysteria_client_config(url, 23456)
 
 
 @pytest.mark.asyncio
@@ -210,7 +210,9 @@ async def test_hysteria_start_failure_removes_config(
 ) -> None:  # type: ignore[no-untyped-def]
     config_path = tmp_path / "secret.json"
     config_path.write_text("{}")
-    monkeypatch.setattr("vpnprobe.xray._write_hysteria_config", lambda _url, _port: config_path)
+    monkeypatch.setattr(
+        "vpnprobe.xray._writehysteria_client_config", lambda _url, _port: config_path
+    )
 
     async def cannot_start(*_args: object, **_kwargs: object) -> FakeProcess:
         raise OSError("missing")

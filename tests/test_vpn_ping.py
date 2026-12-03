@@ -6,7 +6,7 @@ from typing import ClassVar
 import aiohttp
 import pytest
 
-from vpnprobe.vpn_ping_cli import run_vpn_ping
+from vpnprobe.vpn_ping_cli import check_vpn, run_vpn_ping
 from vpnprobe.xray import TunnelError
 
 VLESS_URL = "vless://id@example.com:443?security=reality"
@@ -310,3 +310,22 @@ async def test_ping_stays_silent_when_details_are_unavailable(
     Session.responses = [Response(204)]
     assert await run_vpn_ping(VLESS_URL, settings, 1, speedtest=False) == 0
     assert capsys.readouterr().out == "OK vless connectivity HTTP 204\n"
+
+
+@pytest.mark.asyncio
+async def test_check_vpn_is_silent(
+    settings,  # type: ignore[no-untyped-def]
+    tunnel: FakeTunnel,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    Session.responses = [Response(204)]
+    assert await check_vpn(VLESS_URL, settings, 1) is None
+    assert tunnel.stopped
+
+    async def failed(_url: str, _configured: object) -> FakeTunnel:
+        raise TunnelError("bad config")
+
+    monkeypatch.setattr("vpnprobe.vpn_ping_cli.start_tunnel", failed)
+    assert await check_vpn(VLESS_URL, settings) == "bad config"
+    assert capsys.readouterr() == ("", "")

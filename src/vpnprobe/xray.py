@@ -146,7 +146,21 @@ def _single_query_values(query: str) -> dict[str, str]:
     return values
 
 
-def _hysteria_config(config_url: str, port: int) -> dict[str, object]:
+@dataclass(frozen=True, slots=True)
+class HysteriaLink:
+    """The fields of a Hysteria2 URL that a client configuration can express."""
+
+    host: str
+    port: int
+    auth: str
+    sni: str = ""
+    insecure: bool = False
+    pin_sha256: str = ""
+    obfs_type: str = ""
+    obfs_password: str = ""
+
+
+def parse_hysteria_url(config_url: str) -> HysteriaLink:
     parsed = urlsplit(config_url.strip())
     if parsed.scheme.lower() != "hysteria2":
         raise TunnelError("A Hysteria2 URL is required")
@@ -160,7 +174,6 @@ def _hysteria_config(config_url: str, port: int) -> dict[str, object]:
     authority = parsed.netloc.rsplit("@", 1)
     if len(authority) != 2 or not authority[0]:
         raise TunnelError("Hysteria2 URL must include an authentication password")
-    auth = unquote(authority[0])
     values = _single_query_values(parsed.query)
     obfs_type = values.get("obfs", "")
     obfs_password = values.get("obfs-password", "")
@@ -170,26 +183,42 @@ def _hysteria_config(config_url: str, port: int) -> dict[str, object]:
         raise TunnelError(f"Unsupported Hysteria2 obfuscation type: {obfs_type}")
     if obfs_type and not obfs_password:
         raise TunnelError(f"Hysteria2 obfs={obfs_type} requires obfs-password")
+    return HysteriaLink(
+        host=hostname,
+        port=server_port,
+        auth=unquote(authority[0]),
+        sni=values.get("sni", ""),
+        insecure=values.get("insecure", "0").lower() in {"1", "true"},
+        pin_sha256=values.get("pinSHA256", ""),
+        obfs_type=obfs_type,
+        obfs_password=obfs_password,
+    )
 
-    host = f"[{hostname}]" if ":" in hostname else hostname
+
+def hysteria_client_config(
+    config_url: str, port: int, listen: str = "127.0.0.1"
+) -> dict[str, object]:
+    """Return a native Hysteria2 client configuration with a SOCKS5 listener."""
+    link = parse_hysteria_url(config_url)
+    host = f"[{link.host}]" if ":" in link.host else link.host
     tls: dict[str, object] = {}
-    if sni := values.get("sni"):
-        tls["sni"] = sni
-    if values.get("insecure", "0").lower() in {"1", "true"}:
+    if link.sni:
+        tls["sni"] = link.sni
+    if link.insecure:
         tls["insecure"] = True
-    if pin := values.get("pinSHA256"):
-        tls["pinSHA256"] = pin
+    if link.pin_sha256:
+        tls["pinSHA256"] = link.pin_sha256
     config: dict[str, object] = {
-        "server": f"{host}:{server_port}",
-        "auth": auth,
-        "socks5": {"listen": f"127.0.0.1:{port}"},
+        "server": f"{host}:{link.port}",
+        "auth": link.auth,
+        "socks5": {"listen": f"[{listen}]:{port}" if ":" in listen else f"{listen}:{port}"},
     }
     if tls:
         config["tls"] = tls
-    if obfs_type:
+    if link.obfs_type:
         config["obfs"] = {
-            "type": obfs_type,
-            obfs_type: {"password": obfs_password},
+            "type": link.obfs_type,
+            link.obfs_type: {"password": link.obfs_password},
         }
     return config
 
@@ -197,17 +226,17 @@ def _hysteria_config(config_url: str, port: int) -> dict[str, object]:
 def validate_hysteria_url(config_url: str) -> None:
     """Reject a Hysteria2 URL that the native client configuration cannot express."""
     try:
-        _hysteria_config(config_url, 0)
+        hysteria_client_config(config_url, 0)
     except TunnelError as exc:
         raise ConfigurationError(str(exc)) from None
 
 
-def _write_hysteria_config(config_url: str, port: int) -> Path:
+def _writehysteria_client_config(config_url: str, port: int) -> Path:
     descriptor, name = tempfile.mkstemp(prefix="vpnprobe-hysteria-", suffix=".json")
     path = Path(name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(_hysteria_config(config_url, port), stream)
+            json.dump(hysteria_client_config(config_url, port), stream)
             stream.write("\n")
     except BaseException:
         with contextlib.suppress(OSError):
@@ -239,7 +268,7 @@ async def _wait_for_socks(tunnel: Tunnel, timeout_seconds: float) -> None:
 
 
 async def _start_hysteria_tunnel(config_url: str, settings: ProbeConfig, port: int) -> Tunnel:
-    config_path = _write_hysteria_config(config_url, port)
+    config_path = _writehysteria_client_config(config_url, port)
     arguments = [
         settings.hysteria_path,
         "client",

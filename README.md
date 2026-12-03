@@ -48,6 +48,8 @@ vpnprobe ping 'tg://webproxy?server=...&secret=...'
 vpnprobe subscription 'https://example.com/subscription'
 # Short alias:
 vpnprobe sub 'https://example.com/subscription'
+vpnprobe genconf 'hysteria2://...' -p 1081 > xray.json
+vpnprobe genconf -f hysteria --hour 'https://example.com/subscription' > hysteria.yaml
 ```
 
 `vpnprobe subscription` downloads a subscription, decodes whole-list Base64
@@ -57,6 +59,39 @@ whose URL carries no server host and port; a nested `http://` or `https://`
 entry is rejected, and so is a list with no usable entry. It does
 not test the returned VPN URLs. The equivalent library function is the async
 `fetch_subscription(url, settings)`, which returns the URLs without printing.
+
+`vpnprobe genconf` prints a client configuration with a SOCKS5 inbound on
+`127.0.0.1:1080` (`-p` sets the port, `-l` the address) that forwards
+everything to one VPN node. stdout carries only the JSON, so it can be
+redirected straight into a file; `-v` reports progress and the chosen node on
+stderr, without credentials.
+
+- `-f xray` (default) prints an Xray configuration for an SS, VLESS, VMess,
+  Trojan, or Hysteria2 URL. Hysteria2 outbounds are built by vpnprobe itself,
+  because `xray-knife parse --json` drops their obfuscation and TLS options:
+  `obfs=salamander` becomes a Salamander `finalmask` UDP mask, `obfs=gecko` the
+  same mask with `packetSize` `512-1200` (Hysteria's default Gecko fragment
+  sizes), `insecure=1` becomes `allowInsecure`, and `pinSHA256` becomes
+  `pinnedPeerCertSha256`. These need a recent Xray-core with Hysteria and
+  FinalMask support. Other schemes are decoded by `xray-knife parse --json`.
+- `-f hysteria` prints a native Hysteria client configuration for a Hysteria2
+  URL. It is JSON, which is also valid YAML.
+
+The argument may also be an `http://` or `https://` subscription URL. Then
+genconf downloads it, probes every entry (only Hysteria2 entries with
+`-f hysteria`) in parallel exactly as `vpnprobe ping` does, and builds the
+configuration for one live node. Live nodes keep their subscription order and
+are numbered from `0`: `-i N` picks node `N`, `--hour` picks the current local
+hour modulo the number of live nodes (at 14:00 with 3 live nodes, node `2`),
+and without either a random live node is chosen. `--timeout` bounds each
+probe. The probe uses xray-knife or the native Hysteria client, so a live node
+is not a guarantee that the generated Xray configuration works with it.
+
+genconf exits `0` with the configuration, `1` when a subscription has no
+matching live node or `-i` is beyond the live nodes, and `2` for an input that
+cannot be converted or invalid options. The equivalent library function is the
+async `genconf(url, GenconfOptions(...), report)`; `generate_xray_config` and
+`generate_hysteria_config` convert a single node URL.
 
 Telegram WEB proxies (`tg://webproxy` or `https://t.me/webproxy` links) have
 no MTProto TCP port; traffic goes through an HTTPS/WebSocket carrier session to
