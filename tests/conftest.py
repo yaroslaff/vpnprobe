@@ -28,3 +28,9 @@ def _tools_installed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         import_module("vpnprobe.ping"), "find_tdjson_library", lambda configured: "libtdjson.so"
     )
+
+    async def upstream_ready(_via: str) -> None:
+        return None
+
+    for module in ("vpnprobe.ping", "vpnprobe.genconf"):
+        monkeypatch.setattr(import_module(module), "require_upstream", upstream_ready)

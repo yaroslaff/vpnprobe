@@ -18,6 +18,7 @@ from vpnprobe.xray import (
     _random_free_port,
     _start_hysteria_tunnel,
     _wait_for_socks,
+    clean_output,
     condense_output,
     hysteria_client_config,
     start_tunnel,
@@ -412,3 +413,13 @@ async def test_xray_tunnel_writes_private_config_and_reads_merged_output(
     path = tunnel.config_path
     await tunnel.stop()
     assert not path.exists()
+
+
+def test_clean_output_strips_colors_timestamps_and_tabs() -> None:
+    raw = (
+        "2026-12-03T19:39:27+07:00\t\x1b[31mFATAL\x1b[0m\tfailed to initialize client\t"
+        '{"error": "timeout"}\n2026/12/03 19:39:27.123456 [Warning] second  line\n'
+    )
+    assert clean_output(raw) == (
+        'FATAL failed to initialize client {"error": "timeout"} [Warning] second line'
+    )

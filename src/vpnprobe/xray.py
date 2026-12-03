@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import random
+import re
 import socket
 import tempfile
 from dataclasses import dataclass, field
@@ -40,6 +41,20 @@ def _random_free_port() -> int:
 
 
 ERROR_OUTPUT_CHARS = 1000
+
+
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# Leading log timestamps: Hysteria writes 2026-12-03T19:39:27+07:00, Xray 2026/12/03 19:39:27.1.
+_LOG_TIMESTAMP = re.compile(
+    r"^\d{4}[-/]\d\d[-/]\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?\s*",
+    re.MULTILINE,
+)
+
+
+def clean_output(text: str) -> str:
+    """Turn tool log output into one readable line: no colors, timestamps, or tabs."""
+    text = _LOG_TIMESTAMP.sub("", _ANSI_ESCAPE.sub("", text))
+    return " ".join(text.split())
 
 
 def condense_output(text: str, limit: int = ERROR_OUTPUT_CHARS) -> str:
@@ -82,7 +97,7 @@ class Tunnel:
         if stream is None:
             return ""
         data = await stream.read()
-        return condense_output(data.decode(errors="replace").strip())
+        return condense_output(clean_output(data.decode(errors="replace")))
 
     async def entry_ip(self, config_url: str) -> str | None:
         """Observe the remote server IP used by the tunnel process tree."""

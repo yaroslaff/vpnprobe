@@ -17,7 +17,7 @@ from vpnprobe.config import Settings
 from vpnprobe.errors import ConfigurationError, ProbeError
 from vpnprobe.processes import stop_process_group
 from vpnprobe.xray import Tunnel, TunnelError, free_port, start_tunnel, start_xray_tunnel
-from vpnprobe.xray_config import generate_xray_config
+from vpnprobe.xray_config import generate_xray_config, parse_socks_upstream
 
 # xray-knife and the Hysteria client report their own verdicts on stdout but always
 # exit 0, so the probe result is decided by our own request through the tunnel.
@@ -142,6 +142,49 @@ def require_probe_tools(urls: Iterable[str], settings: Settings, via: str | None
     for name, path in tools:
         if find_executable(path) is None:
             raise ConfigurationError(f"{name} executable not found: {path}; run vpnprobe setup")
+
+
+UPSTREAM_CHECK_TIMEOUT = 5.0
+
+
+async def require_upstream(via: str, timeout_seconds: float = UPSTREAM_CHECK_TIMEOUT) -> None:
+    """Raise ConfigurationError unless the --via proxy completes a SOCKS5 handshake.
+
+    A dead upstream proxy is a local problem, so it must not make every node look dead.
+    """
+    upstream = parse_socks_upstream(via)
+    where = f"{upstream.host}:{upstream.port}"
+    method = 2 if upstream.username else 0
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            reader, writer = await asyncio.open_connection(upstream.host, upstream.port)
+            try:
+                writer.write(bytes((5, 1, method)))
+                await writer.drain()
+                if await reader.readexactly(2) != bytes((5, method)):
+                    raise ConfigurationError(
+                        f"--via proxy {where} does not accept this SOCKS5 authentication"
+                    )
+                if method == 2:
+                    user = upstream.username.encode()
+                    password = upstream.password.encode()
+                    writer.write(bytes((1, len(user))) + user + bytes((len(password),)) + password)
+                    await writer.drain()
+                    if (await reader.readexactly(2))[1] != 0:
+                        raise ConfigurationError(f"--via proxy {where} rejected the credentials")
+            finally:
+                writer.close()
+                with contextlib.suppress(OSError):
+                    await writer.wait_closed()
+    except TimeoutError:
+        raise ConfigurationError(
+            f"--via proxy {where} did not answer within {timeout_seconds:g}s"
+        ) from None
+    except (OSError, asyncio.IncompleteReadError) as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        raise ConfigurationError(
+            f"--via proxy {where} is not a working SOCKS5 proxy: {detail}"
+        ) from None
 
 
 async def _start(url: str, settings: Settings, via: str | None) -> Tunnel:

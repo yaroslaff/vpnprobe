@@ -24,7 +24,7 @@ from vpnprobe.verification import (
 )
 from vpnprobe.xray_config import generate_xray_config
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"
 
 __all__ = [
     "GenconfOptions",

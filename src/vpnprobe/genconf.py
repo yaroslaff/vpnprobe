@@ -14,7 +14,7 @@ from vpnprobe.config import Settings
 from vpnprobe.errors import ConfigurationError, NodeSelectionError
 from vpnprobe.identity import is_telegram_proxy, is_telegram_web_proxy
 from vpnprobe.subscription import fetch_subscription
-from vpnprobe.vpn_ping_cli import check_vpn, require_probe_tools
+from vpnprobe.vpn_ping_cli import check_vpn, require_probe_tools, require_upstream
 from vpnprobe.xray import hysteria_client_config
 from vpnprobe.xray_config import (
     DEFAULT_LISTEN,
@@ -118,14 +118,16 @@ async def live_nodes(
         if not nodes:
             raise NodeSelectionError("Subscription has no Hysteria2 node")
     require_probe_tools(nodes, settings, options.via)
+    if options.via:
+        await require_upstream(options.via)
     slots = asyncio.Semaphore(PROBE_CONCURRENCY)
 
     async def probe(node: str) -> str | None:
         async with slots:
             failure = await check_vpn(node, settings, options.timeout, via=options.via)
         if report is not None:
-            verdict = "OK" if failure is None else f"ERR {failure}"
-            report(f"{verdict} {node_label(node)}")
+            label = node_label(node)
+            report(f"OK {label}" if failure is None else f"ERR {label}: {failure}")
         return failure
 
     failures = await asyncio.gather(*(probe(node) for node in nodes))

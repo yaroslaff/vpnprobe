@@ -13,7 +13,7 @@ from vpnprobe.identity import (
 )
 from vpnprobe.proxy_ping_cli import run_proxy_ping
 from vpnprobe.tdlib import find_tdjson_library
-from vpnprobe.vpn_ping_cli import require_probe_tools, run_vpn_ping
+from vpnprobe.vpn_ping_cli import require_probe_tools, require_upstream, run_vpn_ping
 from vpnprobe.webproxy import run_web_proxy_ping
 from vpnprobe.xray_config import parse_socks_upstream, validate_vpn_url
 
@@ -63,6 +63,8 @@ async def ping(url: str, options: PingOptions | None = None) -> int:
     if options.via:
         parse_socks_upstream(options.via)
     require_probe_tools((url,), settings, options.via)
+    if options.via:
+        await require_upstream(options.via)
     return await run_vpn_ping(
         url,
         settings,

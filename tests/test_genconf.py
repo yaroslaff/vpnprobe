@@ -199,7 +199,7 @@ async def test_subscription_selects_live_hysteria_node(subscription: list[str]) 
     assert config["server"] == "d.example:443"
     assert sorted(subscription) == sorted(node for node in NODES if "hysteria2" in node)
     assert sorted(lines[:3]) == [
-        "ERR timed out hysteria2 c.example (C)",
+        "ERR hysteria2 c.example (C): timed out",
         "OK hysteria2 a.example (A)",
         "OK hysteria2 d.example (D)",
     ]

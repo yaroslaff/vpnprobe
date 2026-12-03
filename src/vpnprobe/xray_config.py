@@ -79,12 +79,11 @@ def parse_socks_upstream(value: str) -> SocksUpstream:
         or parsed.query
     ):
         raise ConfigurationError("--via must be socks5://[user:password@]host:port")
-    return SocksUpstream(
-        parsed.hostname,
-        port,
-        unquote(parsed.username or ""),
-        unquote(parsed.password or ""),
-    )
+    username = unquote(parsed.username or "")
+    password = unquote(parsed.password or "")
+    if len(username.encode()) > 255 or len(password.encode()) > 255:
+        raise ConfigurationError("--via user name and password must not exceed 255 bytes")
+    return SocksUpstream(parsed.hostname, port, username, password)
 
 
 def validate_port(port: int) -> None:

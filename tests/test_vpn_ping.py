@@ -7,7 +7,13 @@ import aiohttp
 import pytest
 
 from vpnprobe.errors import ConfigurationError
-from vpnprobe.vpn_ping_cli import check_vpn, find_executable, require_probe_tools, run_vpn_ping
+from vpnprobe.vpn_ping_cli import (
+    check_vpn,
+    find_executable,
+    require_probe_tools,
+    require_upstream,
+    run_vpn_ping,
+)
 from vpnprobe.xray import TunnelError
 
 VLESS_URL = "vless://id@example.com:443?security=reality"
@@ -395,3 +401,64 @@ def test_require_probe_tools(
 
 def test_find_executable() -> None:
     assert find_executable("/nonexistent/tool") is None
+
+
+async def _socks_server(replies: list[bytes]) -> tuple[asyncio.Server, int, list[bytes]]:
+    """Start a scripted SOCKS5 server that records what the client sends."""
+    received: list[bytes] = []
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        for reply in replies:
+            received.append(await reader.read(512))
+            writer.write(reply)
+            await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    return server, server.sockets[0].getsockname()[1], received
+
+
+@pytest.mark.asyncio
+async def test_require_upstream_handshake() -> None:
+    server, port, received = await _socks_server([b"\x05\x00"])
+    async with server:
+        await require_upstream(f"socks5://127.0.0.1:{port}")
+    assert received == [b"\x05\x01\x00"]
+
+    server, port, received = await _socks_server([b"\x05\x02", b"\x01\x00"])
+    async with server:
+        await require_upstream(f"socks5://u:pw@127.0.0.1:{port}")
+    assert received == [b"\x05\x01\x02", b"\x01\x01u\x02pw"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("replies", "credentials", "message"),
+    (
+        ([b"\x05\xff"], "", "does not accept this SOCKS5 authentication"),
+        ([b"\x05\x02", b"\x01\x01"], "u:pw@", "rejected the credentials"),
+        ([b""], "", "not a working SOCKS5 proxy"),
+    ),
+)
+async def test_require_upstream_failures(
+    replies: list[bytes], credentials: str, message: str
+) -> None:
+    server, port, _received = await _socks_server(replies)
+    async with server:
+        with pytest.raises(ConfigurationError, match=message):
+            await require_upstream(f"socks5://{credentials}127.0.0.1:{port}")
+
+
+@pytest.mark.asyncio
+async def test_require_upstream_dead_or_silent() -> None:
+    async def silent(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await asyncio.sleep(1)
+        writer.close()
+
+    server = await asyncio.start_server(silent, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        with pytest.raises(ConfigurationError, match=r"did not answer within 0\.05s"):
+            await require_upstream(f"socks5://127.0.0.1:{port}", 0.05)
+    with pytest.raises(ConfigurationError, match="not a working SOCKS5 proxy"):
+        await require_upstream(f"socks5://127.0.0.1:{port}")
