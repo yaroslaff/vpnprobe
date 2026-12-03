@@ -22,7 +22,7 @@ from vpnprobe.xray_config import generate_xray_config
 genconf_module = importlib.import_module("vpnprobe.genconf")
 
 GECKO = (
-    "hysteria2://42e55058-0049-4d26-89e6-bb492763ca10@swe1.example:443"
+    "hysteria2://00000000-0000-4000-8000-000000000000@swe1.example:443"
     "?obfs=gecko&obfs-password=pw&security=tls&sni=swe1.example#swe1"
 )
 VLESS = "vless://id@example.com:443?security=reality"
@@ -51,7 +51,7 @@ async def test_hysteria2_gecko_maps_to_salamander_with_packet_size() -> None:
     stream = outbound["streamSettings"]
     assert stream["hysteriaSettings"] == {
         "version": 2,
-        "auth": "42e55058-0049-4d26-89e6-bb492763ca10",
+        "auth": "00000000-0000-4000-8000-000000000000",
     }
     assert stream["tlsSettings"] == {"serverName": "swe1.example"}
     assert stream["finalmask"] == {
